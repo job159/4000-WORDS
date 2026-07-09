@@ -288,7 +288,13 @@ kbd{background:var(--surface-2);border:1px solid var(--border-strong);border-bot
   .grid{grid-template-columns:1fr;gap:13px}
   .study-progress{margin:0 12px}
   .flash{height:min(50vh,380px)}
+  /* 加大觸控目標,手機更好按 */
+  .speak{width:38px;height:38px}
+  .iconbtn{width:40px;height:40px}
+  .card-actions{gap:8px}
+  .search-row .btn{flex:1 1 auto}
 }
+@media (hover:none){ .speak{width:38px;height:38px} }
 </style>
 </head>
 <body>
@@ -450,19 +456,49 @@ function applyTheme(t){ document.documentElement.setAttribute('data-theme', t); 
 applyTheme(savedTheme);
 $('#btnTheme').addEventListener('click',()=>applyTheme(document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark'));
 
-/* ---------- 語音朗讀 ---------- */
+/* ---------- 語音朗讀(含手機 / iOS 相容處理) ---------- */
+const TTS = ('speechSynthesis' in window);
 let voices = [];
-function loadVoices(){ voices = window.speechSynthesis ? speechSynthesis.getVoices() : []; }
-if(window.speechSynthesis){ loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+let audioUnlocked = false;
+function loadVoices(){ try{ voices = TTS ? (speechSynthesis.getVoices()||[]) : []; }catch(e){ voices=[]; } }
+if(TTS){ loadVoices(); try{ speechSynthesis.onvoiceschanged = loadVoices; }catch(e){} }
+function pickVoice(){
+  return voices.find(v=>/en[-_]US/i.test(v.lang)) ||
+         voices.find(v=>/^en/i.test(v.lang)) ||
+         voices.find(v=>/en/i.test(v.name)) || null;
+}
+/* iOS/行動裝置:語音必須在「使用者手勢」中先播一次(靜音)才能解鎖 */
+function unlockAudio(){
+  if(audioUnlocked || !TTS) return;
+  try{
+    loadVoices();
+    const u = new SpeechSynthesisUtterance(' ');
+    u.volume = 0; u.lang = 'en-US';
+    speechSynthesis.speak(u);
+    audioUnlocked = true;
+  }catch(e){}
+}
+['touchstart','pointerdown','mousedown','keydown'].forEach(ev=>
+  document.addEventListener(ev, unlockAudio, {once:true, passive:true, capture:true}));
+
 function speak(text, el){
-  if(!window.speechSynthesis) return;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang='en-US'; u.rate=.92;
-  const v = voices.find(v=>/en[-_]US/i.test(v.lang)) || voices.find(v=>/^en/i.test(v.lang));
-  if(v) u.voice=v;
-  if(el){ el.classList.add('playing'); u.onend=u.onerror=()=>el.classList.remove('playing'); }
-  speechSynthesis.speak(u);
+  if(!TTS || !text) return;
+  try{
+    // 若正在播放先停止(部分手機需先 cancel 再 speak)
+    if(speechSynthesis.speaking || speechSynthesis.pending){ speechSynthesis.cancel(); }
+    if(!voices.length) loadVoices();
+    const doSpeak = ()=>{
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'en-US'; u.rate = 0.9; u.pitch = 1; u.volume = 1;
+      const v = pickVoice(); if(v) u.voice = v;
+      if(el){ el.classList.add('playing'); const done=()=>el.classList.remove('playing'); u.onend=done; u.onerror=done; }
+      try{ speechSynthesis.speak(u); }catch(e){ if(el) el.classList.remove('playing'); }
+      // iOS/Chrome:被暫停時需喚醒
+      setTimeout(()=>{ try{ if(speechSynthesis.paused) speechSynthesis.resume(); }catch(e){} }, 80);
+    };
+    // 剛 cancel 後,行動瀏覽器需極短延遲再播,否則可能無聲
+    if(speechSynthesis.pending){ setTimeout(doSpeak, 60); } else { doSpeak(); }
+  }catch(e){}
 }
 
 /* ---------- 工具 ---------- */
@@ -471,7 +507,7 @@ const lvColor = lv => `--lvc:var(--lv${lv});--lvbg:var(--lv${lv}b)`;
 
 /* ---------- 建立篩選選項 ---------- */
 const POS_ORDER = ['n.','v.','adj.','adv.','prep.','conj.','pron.','int.','aux.','art.','det.','num.','abbr.'];
-const POS_LABEL = {'n.':'名詞','v.':'動詞','adj.':'形容詞','adv.':'副詞','prep.':'介系詞','conj.':'連接詞','pron.':'代名詞','int.':'感嘆詞','aux.':'助動詞','art.':'冠詞','det.':'限定詞','num.':'數詞','abbr.':'縮寫'};
+const POS_LABEL = {'n.':'名詞','v.':'動詞','adj.':'形容詞','adv.':'副詞','prep.':'介系詞','conj.':'連接詞','pron.':'代名詞','int.':'感嘆詞','aux.':'助動詞','aux.v.':'助動詞','art.':'冠詞','det.':'限定詞','num.':'數詞','abbr.':'縮寫'};
 function buildOptions(){
   const themes = [...new Set(DATA.map(w=>w.theme).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-Hant'));
   const posSet = new Set();
